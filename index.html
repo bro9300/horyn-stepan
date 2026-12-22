@@ -1166,6 +1166,9 @@
           <button type="button" data-admin-tab="panels" class="admin-tab-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-white text-stone-700 hover:bg-stone-200 transition-colors">
             Панелі та вигляд
           </button>
+          <button type="button" data-admin-tab="texts" class="admin-tab-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-white text-stone-700 hover:bg-stone-200 transition-colors">
+            Тексти сайту (<span id="admin-texts-count">0</span>)
+          </button>
           <button type="button" data-admin-tab="requests" class="admin-tab-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-white text-stone-700 hover:bg-stone-200 transition-colors">
             Заявки (<span id="admin-requests-count">0</span>)
           </button>
@@ -1652,6 +1655,47 @@
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: ALL SITE TEXT BLOCKS -->
+        <div id="admin-panel-texts" class="admin-panel hidden space-y-6">
+          <div class="bg-white rounded-2xl border border-stone-200 p-6 shadow-sm space-y-5">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h2 class="text-lg font-extrabold text-stone-900">Керування всіма текстовими блоками сайту</h2>
+                <p class="text-xs text-stone-500 mt-1">
+                  Редагуйте будь-який заголовок, опис, кнопку, мітку, текст у шапці, контактах або підвалі. Основні поля бренду, новин, послуг і тарифів також доступні у відповідних вкладках.
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <span class="px-3 py-1.5 rounded-xl bg-stone-100 text-stone-700 text-xs font-bold">
+                  Змінено: <span id="adm-texts-modified-count" class="text-pine-800">0</span> / <span id="adm-texts-total-count">0</span>
+                </span>
+                <button type="button" id="adm-reset-all-texts" class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors">
+                  Скинути всі тексти
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+              <div class="relative flex-1 max-w-md">
+                <input id="adm-texts-search" type="text" placeholder="Пошук тексту або розділу..."
+                       class="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-pine-600 focus:outline-none" />
+              </div>
+              <label class="inline-flex items-center gap-2 text-xs font-bold text-stone-700 cursor-pointer select-none px-3 py-2 rounded-xl bg-stone-50 border border-stone-200">
+                <input id="adm-texts-only-modified" type="checkbox" class="rounded border-stone-300 text-pine-700 focus:ring-pine-600" />
+                <span>Лише змінені</span>
+              </label>
+            </div>
+
+            <div id="adm-texts-filter-pills" class="flex flex-wrap gap-2">
+              <!-- Populated by JS -->
+            </div>
+
+            <div id="adm-texts-list" class="space-y-3 max-h-[620px] overflow-y-auto pr-1">
+              <!-- Populated by JS -->
             </div>
           </div>
         </div>
@@ -2254,6 +2298,7 @@ service cloud.firestore {
           cardRestBadge: 'Мінеральні води та грязі',
           cardRestDesc: 'Оздоровлення для дорослих і дітей: унікальні мінеральні води, торф’яні грязі, хвойно-мінеральні та бішофітні ванни, 3-разове дієтичне харчування й комфортні номери.'
         },
+        texts: {},
         deletedBlocks: [],
         media: [],
         requests: []
@@ -2285,6 +2330,7 @@ service cloud.firestore {
             news: Array.isArray(parsed.news) ? parsed.news : def.news,
             images: { ...def.images, ...(parsed.images || {}) },
             panels: { ...def.panels, ...(parsed.panels || {}) },
+            texts: (parsed.texts && typeof parsed.texts === 'object' && !Array.isArray(parsed.texts)) ? parsed.texts : {},
             deletedBlocks: Array.isArray(parsed.deletedBlocks) ? parsed.deletedBlocks : [],
             media: Array.isArray(parsed.media) ? parsed.media : [],
             requests: Array.isArray(parsed.requests) ? parsed.requests : []
@@ -3620,6 +3666,281 @@ function doPost(e) {
     }
 
     // ==================== LIVE SYNC TO ENTIRE SITE ====================
+    // ==================== ALL SITE TEXT BLOCKS MANAGER ====================
+    const TEXT_SCOPES = [
+      { id: 'site-header', label: 'Шапка' },
+      { id: 'page-home', label: 'Головна' },
+      { id: 'page-shelter', label: 'Притулок' },
+      { id: 'page-resilience', label: 'Життєстійкість' },
+      { id: 'page-rest', label: 'Відпочинок' },
+      { id: 'page-contacts', label: 'Контакти' },
+      { id: 'site-footer', label: 'Підвал' },
+      { id: 'news-modal', label: 'Модальне вікно' }
+    ];
+
+    const TEXT_SKIP_CONTAINER_IDS = new Set([
+      'page-admin',
+      'admin-badge-count',
+      'home-stats-grid',
+      'shelter-conditions-list',
+      'resilience-services-grid',
+      'rest-tab-procedures',
+      'rest-tab-profiles',
+      'news-grid',
+      'shelter-news-grid',
+      'resilience-news-grid',
+      'rest-news-grid',
+      'home-media-grid',
+      'shelter-media-grid',
+      'resilience-media-grid',
+      'rest-media-grid',
+      'resilience-submissions-list',
+      'rest-submissions-list',
+      'contacts-submissions-list',
+      'calc-tariff',
+      'calc-days-val',
+      'calc-total',
+      'calc-breakdown',
+      'news-modal-badge',
+      'news-modal-date',
+      'news-modal-title',
+      'news-modal-media',
+      'news-modal-body',
+      'lightbox-caption',
+      'toast',
+      'toast-message',
+      // Fields already synced by dedicated inputs in other admin tabs
+      'brand-name-display',
+      'brand-subtitle-display',
+      'header-phone-text',
+      'mobile-phone-text',
+      'shelter-phone-text',
+      'footer-brand-name',
+      'footer-address',
+      'footer-phones',
+      'contacts-phone-1-link',
+      'contacts-phone-2-link',
+      'contacts-address-display',
+      'contacts-res-schedule',
+      'home-hero-location',
+      'home-hero-title',
+      'home-hero-desc',
+      'home-card-shelter-stat',
+      'home-card-res-motto',
+      'home-card-res-badge',
+      'home-card-rest-price',
+      'shelter-title-display',
+      'shelter-desc-display',
+      'shelter-stat-1-val',
+      'shelter-stat-2-val',
+      'shelter-stat-3-val',
+      'res-bar-badge',
+      'res-motto-display',
+      'res-title-display',
+      'res-desc-display',
+      'res-schedule-display',
+      'res-address-display',
+      'rest-title-display',
+      'rest-desc-display',
+      'home-card-shelter-title',
+      'home-card-shelter-badge',
+      'home-card-shelter-desc',
+      'home-card-res-title',
+      'home-card-res-desc',
+      'home-card-rest-title',
+      'home-card-rest-badge',
+      'home-card-rest-desc'
+    ]);
+
+    const TEXT_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'SVG', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYLINE', 'POLYGON', 'SELECT', 'OPTION', 'TEXTAREA', 'INPUT', 'NOSCRIPT', 'IFRAME']);
+
+    const TEXT_TAG_LABELS = {
+      H1: 'Головний заголовок (H1)',
+      H2: 'Заголовок розділу (H2)',
+      H3: 'Підзаголовок (H3)',
+      H4: 'Заголовок картки (H4)',
+      P: 'Абзац тексту',
+      BUTTON: 'Кнопка',
+      A: 'Посилання',
+      LABEL: 'Підпис поля',
+      LI: 'Пункт списку',
+      SPAN: 'Текстовий фрагмент',
+      DIV: 'Текстовий блок',
+      STRONG: 'Виділений текст',
+      SMALL: 'Дрібний текст'
+    };
+
+    const TEXT_BLOCKS_REGISTRY = [];
+    const textUiState = {
+      scope: 'all',
+      search: '',
+      onlyModified: false
+    };
+    let textSaveTimer = null;
+
+    function initSiteTextBlocksRegistry() {
+      if (TEXT_BLOCKS_REGISTRY.length > 0) return;
+
+      TEXT_SCOPES.forEach(scope => {
+        const root = document.getElementById(scope.id);
+        if (!root) return;
+
+        let idx = 0;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+          acceptNode(node) {
+            if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+            let cur = node.parentElement;
+            if (!cur) return NodeFilter.FILTER_REJECT;
+            if (TEXT_SKIP_TAGS.has(cur.tagName)) return NodeFilter.FILTER_REJECT;
+            while (cur && cur !== root.parentElement) {
+              if (cur.id && TEXT_SKIP_CONTAINER_IDS.has(cur.id)) return NodeFilter.FILTER_REJECT;
+              if (TEXT_SKIP_TAGS.has(cur.tagName)) return NodeFilter.FILTER_REJECT;
+              cur = cur.parentElement;
+            }
+            // Skip pure punctuation / single decorative bullet dots
+            const trimmed = node.nodeValue.trim();
+            if (/^[·•|—–\-\/\\]+$/.test(trimmed)) return NodeFilter.FILTER_REJECT;
+            return NodeFilter.FILTER_ACCEPT;
+          }
+        });
+
+        let textNode;
+        while ((textNode = walker.nextNode())) {
+          const raw = textNode.nodeValue;
+          const match = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+          const leading = match ? match[1] : '';
+          const core = match ? match[2] : raw.trim();
+          const trailing = match ? match[3] : '';
+          if (!core) continue;
+
+          const parent = textNode.parentElement;
+          const tag = parent ? parent.tagName : 'SPAN';
+          const key = `${scope.id}__${idx}`;
+          idx++;
+
+          TEXT_BLOCKS_REGISTRY.push({
+            key,
+            scopeId: scope.id,
+            scopeLabel: scope.label,
+            tag,
+            tagLabel: TEXT_TAG_LABELS[tag] || 'Текст',
+            defaultText: core.replace(/\s+/g, ' '),
+            leading,
+            trailing,
+            node: textNode,
+            parentId: (parent && parent.id) ? parent.id : ''
+          });
+        }
+      });
+    }
+
+    function applyCustomTexts() {
+      initSiteTextBlocksRegistry();
+      const map = (portalData && portalData.texts && typeof portalData.texts === 'object') ? portalData.texts : {};
+      TEXT_BLOCKS_REGISTRY.forEach(entry => {
+        const targetVal = Object.prototype.hasOwnProperty.call(map, entry.key) ? map[entry.key] : entry.defaultText;
+        const desired = `${entry.leading}${targetVal}${entry.trailing}`;
+        // Re-link footer author text node if innerHTML was replaced during syncSiteUI
+        if (entry.parentId === 'footer-author-name' && (!entry.node || !entry.node.isConnected)) {
+          const el = document.getElementById('footer-author-name');
+          if (el && el.firstChild && el.firstChild.nodeType === 3) {
+            entry.node = el.firstChild;
+          }
+        }
+        if (entry.node && entry.node.isConnected && entry.node.nodeValue !== desired) {
+          entry.node.nodeValue = desired;
+        }
+      });
+    }
+
+    function scheduleTextSave() {
+      clearTimeout(textSaveTimer);
+      textSaveTimer = setTimeout(() => {
+        savePortalData('Оновлення текстових блоків сайту');
+      }, 350);
+    }
+
+    function updateTextsCounters() {
+      const map = (portalData && portalData.texts && typeof portalData.texts === 'object') ? portalData.texts : {};
+      const total = TEXT_BLOCKS_REGISTRY.length;
+      const modified = TEXT_BLOCKS_REGISTRY.filter(e => Object.prototype.hasOwnProperty.call(map, e.key) && map[e.key] !== e.defaultText).length;
+      const tabCount = document.getElementById('admin-texts-count');
+      if (tabCount) tabCount.textContent = String(total);
+      const totalEl = document.getElementById('adm-texts-total-count');
+      if (totalEl) totalEl.textContent = String(total);
+      const modEl = document.getElementById('adm-texts-modified-count');
+      if (modEl) modEl.textContent = String(modified);
+    }
+
+    function renderAdminTextsManager() {
+      initSiteTextBlocksRegistry();
+      if (!portalData.texts || typeof portalData.texts !== 'object') {
+        portalData.texts = {};
+      }
+      const map = portalData.texts;
+      updateTextsCounters();
+
+      const pillsWrap = document.getElementById('adm-texts-filter-pills');
+      if (pillsWrap) {
+        const scopes = [{ id: 'all', label: 'Усі розділи' }, ...TEXT_SCOPES];
+        pillsWrap.innerHTML = scopes.map(sc => {
+          const count = sc.id === 'all'
+            ? TEXT_BLOCKS_REGISTRY.length
+            : TEXT_BLOCKS_REGISTRY.filter(e => e.scopeId === sc.id).length;
+          if (sc.id !== 'all' && count === 0) return '';
+          const active = textUiState.scope === sc.id;
+          return `<button type="button" data-text-scope="${escHtml(sc.id)}" class="adm-text-scope-btn px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+            active ? 'bg-pine-800 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+          }">${escHtml(sc.label)} (${count})</button>`;
+        }).join('');
+      }
+
+      const listWrap = document.getElementById('adm-texts-list');
+      if (!listWrap) return;
+
+      const q = (textUiState.search || '').trim().toLowerCase();
+      const filtered = TEXT_BLOCKS_REGISTRY.filter(entry => {
+        if (textUiState.scope !== 'all' && entry.scopeId !== textUiState.scope) return false;
+        const currentVal = Object.prototype.hasOwnProperty.call(map, entry.key) ? map[entry.key] : entry.defaultText;
+        const isModified = currentVal !== entry.defaultText;
+        if (textUiState.onlyModified && !isModified) return false;
+        if (q) {
+          const hay = `${entry.scopeLabel} ${entry.tagLabel} ${entry.defaultText} ${currentVal}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        listWrap.innerHTML = '<div class="text-sm text-stone-500 text-center py-8 bg-stone-50 rounded-2xl border border-dashed border-stone-300">За вашим фільтром текстових блоків не знайдено.</div>';
+        return;
+      }
+
+      listWrap.innerHTML = filtered.map(entry => {
+        const currentVal = Object.prototype.hasOwnProperty.call(map, entry.key) ? map[entry.key] : entry.defaultText;
+        const isModified = currentVal !== entry.defaultText;
+        const useTextarea = entry.defaultText.length > 70 || currentVal.length > 70 || entry.tag === 'P';
+        return `
+          <div class="p-3.5 rounded-xl border ${isModified ? 'bg-amber-50/60 border-amber-300' : 'bg-stone-50 border-stone-200'} space-y-2" data-text-card="${escHtml(entry.key)}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="px-2 py-0.5 rounded-md bg-white border border-stone-200 text-[10px] font-extrabold uppercase tracking-wider text-stone-600">${escHtml(entry.scopeLabel)}</span>
+                <span class="text-[11px] font-semibold text-stone-500">${escHtml(entry.tagLabel)}</span>
+                ${isModified ? '<span class="px-2 py-0.5 rounded-md bg-amber-200/80 text-amber-900 text-[10px] font-bold">Змінено</span>' : ''}
+              </div>
+              <button type="button" data-reset-text="${escHtml(entry.key)}" class="adm-reset-single-text px-2.5 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-300 text-[11px] font-bold text-stone-700 ${isModified ? '' : 'opacity-40 pointer-events-none'}">
+                Скинути
+              </button>
+            </div>
+            ${useTextarea
+              ? `<textarea rows="2" data-text-key="${escHtml(entry.key)}" class="adm-site-text-input w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-sm focus:ring-2 focus:ring-pine-600 focus:outline-none">${escHtml(currentVal)}</textarea>`
+              : `<input type="text" data-text-key="${escHtml(entry.key)}" value="${escHtml(currentVal)}" class="adm-site-text-input w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-sm focus:ring-2 focus:ring-pine-600 focus:outline-none" />`
+            }
+          </div>
+        `;
+      }).join('');
+    }
+
     function syncSiteUI() {
       const g = portalData.general;
       const sh = portalData.shelter;
@@ -3803,11 +4124,13 @@ function doPost(e) {
         document.getElementById('adm-preview-rest').src = restSrc;
       }
 
-      // 7. News, Media Galleries, Calculator & Admin Counts
+      // 7. News, Media Galleries, Calculator, Custom Texts & Admin Counts
+      applyCustomTexts();
       renderNews();
       renderMediaGalleries();
       updateCalculator();
       updateAdminCounters();
+      updateTextsCounters();
       if (window.lucide) lucide.createIcons();
     }
 
@@ -4123,7 +4446,8 @@ function doPost(e) {
       document.getElementById('adm-preview-resilience').src = rs.customBanner || DEFAULT_BANNER_SRC;
       document.getElementById('adm-preview-rest').src = sanitizeUrl(imgs.rest, DEFAULT_SITE_IMAGES.rest);
 
-      // News, Media, Requests & Google Drive
+      // Texts, News, Media, Requests & Google Drive
+      renderAdminTextsManager();
       renderAdminNewsList();
       renderAdminMediaList();
       renderAdminRequests();
@@ -5016,6 +5340,78 @@ function doPost(e) {
         showToast('Усі стандартні фото сайту відновлено.');
       });
 
+      // ==================== ALL SITE TEXT BLOCKS EVENTS ====================
+      document.getElementById('adm-texts-search').addEventListener('input', (e) => {
+        textUiState.search = e.target.value || '';
+        renderAdminTextsManager();
+      });
+
+      document.getElementById('adm-texts-only-modified').addEventListener('change', (e) => {
+        textUiState.onlyModified = Boolean(e.target.checked);
+        renderAdminTextsManager();
+      });
+
+      document.getElementById('adm-texts-filter-pills').addEventListener('click', (e) => {
+        const btn = e.target.closest('.adm-text-scope-btn');
+        if (!btn) return;
+        textUiState.scope = btn.dataset.textScope || 'all';
+        renderAdminTextsManager();
+      });
+
+      document.getElementById('adm-texts-list').addEventListener('input', (e) => {
+        const inp = e.target.closest('.adm-site-text-input');
+        if (!inp) return;
+        const key = inp.dataset.textKey;
+        const entry = TEXT_BLOCKS_REGISTRY.find(item => item.key === key);
+        if (!entry) return;
+        if (!portalData.texts || typeof portalData.texts !== 'object') {
+          portalData.texts = {};
+        }
+        const val = inp.value;
+        const isModified = val !== entry.defaultText;
+        if (isModified) {
+          portalData.texts[key] = val;
+        } else {
+          delete portalData.texts[key];
+        }
+        applyCustomTexts();
+        updateTextsCounters();
+        const card = inp.closest('[data-text-card]');
+        if (card) {
+          card.classList.toggle('bg-amber-50/60', isModified);
+          card.classList.toggle('border-amber-300', isModified);
+          card.classList.toggle('bg-stone-50', !isModified);
+          card.classList.toggle('border-stone-200', !isModified);
+          const resetBtn = card.querySelector('.adm-reset-single-text');
+          if (resetBtn) {
+            resetBtn.classList.toggle('opacity-40', !isModified);
+            resetBtn.classList.toggle('pointer-events-none', !isModified);
+          }
+        }
+        scheduleTextSave();
+      });
+
+      document.getElementById('adm-texts-list').addEventListener('click', (e) => {
+        const btn = e.target.closest('.adm-reset-single-text');
+        if (!btn) return;
+        const key = btn.dataset.resetText;
+        if (portalData.texts && Object.prototype.hasOwnProperty.call(portalData.texts, key)) {
+          delete portalData.texts[key];
+          applyCustomTexts();
+          savePortalData('Скидання текстового блоку');
+          renderAdminTextsManager();
+          showToast('Текстовий блок повернуто до початкового.');
+        }
+      });
+
+      document.getElementById('adm-reset-all-texts').addEventListener('click', () => {
+        portalData.texts = {};
+        applyCustomTexts();
+        savePortalData('Скидання всіх текстів сайту');
+        renderAdminTextsManager();
+        showToast('Усі текстові блоки повернуто до початкових значень.');
+      });
+
       // Restore all deleted blocks
       document.getElementById('adm-restore-all-blocks').addEventListener('click', () => {
         portalData.deletedBlocks = [];
@@ -5291,6 +5687,7 @@ function doPost(e) {
       });
 
       // Initial hydration
+      initSiteTextBlocksRegistry();
       syncSiteUI();
       updateDriveStatusUI();
       updateFirebaseStatusUI();
